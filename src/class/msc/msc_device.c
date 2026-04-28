@@ -771,8 +771,15 @@ static void proc_read10_cmd(uint8_t rhport, mscd_interface_t* p_msc) {
     // negative means error -> endpoint is stalled & status in CSW set to failed
     TU_LOG_DRV("  tud_msc_read10_cb() return -1\r\n");
 
-    // set sense
-    set_sense_medium_not_present(p_cbw->lun);
+    // JamSandwich patch (SB2025#201): only default to MEDIUM_NOT_PRESENT if
+    // the application didn't already populate sense. Mirrors the same idiom
+    // in fail_scsi_op() above (line 116). Lets apps signal transient
+    // conditions like NOT_READY/0x04/0x01 ("becoming ready") via the -1
+    // return path instead of being forced into the re-queue livelock at the
+    // `nbytes == 0` branch below.
+    if (p_msc->sense_key == 0) {
+      set_sense_medium_not_present(p_cbw->lun);
+    }
 
     fail_scsi_op(rhport, p_msc, MSC_CSW_STATUS_FAILED);
   } else if (nbytes == 0) {
@@ -827,8 +834,12 @@ static void proc_write10_new_data(uint8_t rhport, mscd_interface_t* p_msc, uint3
     // update actual byte before failed
     p_msc->xferred_len += xferred_bytes;
 
-    // Set sense
-    set_sense_medium_not_present(p_cbw->lun);
+    // JamSandwich patch (SB2025#201): only default to MEDIUM_NOT_PRESENT if
+    // the application didn't already populate sense. Same conditional as
+    // the read10 path above and the existing pattern in fail_scsi_op().
+    if (p_msc->sense_key == 0) {
+      set_sense_medium_not_present(p_cbw->lun);
+    }
 
     fail_scsi_op(rhport, p_msc, MSC_CSW_STATUS_FAILED);
   } else {
